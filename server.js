@@ -422,7 +422,20 @@ app.get('/api/sienge/sync-contas-a-receber', async (req, res) => {
       const temRecebimento = recebimentos.length > 0;
       const temRecebimentoAceito = recebimentos.some((p) => OPERATION_TYPES_ACEITOS_RECEBIMENTO.includes(p.operationTypeId));
       if (temRecebimento && !temRecebimentoAceito) return; // só recebimento de tipo não aceito (ex: cancelamento) — descarta
-      const saldo = rec.correctedBalanceAmount ?? rec.balanceAmount ?? 0;
+      // Saldo corrigido só é usado quando é compatível com o saldo original (entre 0,5x e 2x).
+      // Em contratos com indexador (ex.: Id 3, correção anual) a API do Sienge devolve
+      // correctedBalanceAmount ~70.000x menor que o real (caso Juliana Wegener: R$ 0,45 numa
+      // parcela de R$ 32.402,97 — conferido com o relatório do Sienge em 08/12/2026). Nesses
+      // casos, usa balanceAmount (bateu 99,7% com o Sienge).
+      const saldoOriginal = rec.balanceAmount;
+      const saldoCorrigido = rec.correctedBalanceAmount;
+      let saldo;
+      if (saldoCorrigido != null && saldoOriginal != null && saldoOriginal > 0) {
+        const razao = saldoCorrigido / saldoOriginal;
+        saldo = (razao >= 0.5 && razao <= 2) ? saldoCorrigido : saldoOriginal;
+      } else {
+        saldo = saldoCorrigido ?? saldoOriginal ?? 0;
+      }
       if (!saldo || saldo <= 0) return;
       if (!rec.dueDate) return;
       const cliente = rec.clientName || rec.customerName || rec.creditorName || 'Cliente não identificado';
