@@ -413,8 +413,14 @@ app.get('/api/sienge/sync-contas-a-receber', async (req, res) => {
   const avisosCriticos = [];
 
   try {
+    // correctionDate = HOJE (não o endDate do período). Com endDate no futuro distante (ex.:
+    // 01/01/2035, padrão do modal), o Sienge não tem INCC-M publicado e devolve
+    // correctedBalanceAmount ~70.000x menor que o real. Com a data de hoje, o valor corrigido
+    // bate exatamente com o relatório "Contas a Receber" do Sienge (validado 08/12/2026, Juliana
+    // Wegener: 32.402,97 / 21.300,00 / 161.789,79 / 106.725,01).
+    const hojeCorrecao = new Date().toISOString().slice(0, 10);
     const registros = await buscarBulkData('income', {
-      startDate, endDate, selectionType: 'D', correctionIndexerId: '0', correctionDate: endDate,
+      startDate, endDate, selectionType: 'D', correctionIndexerId: '0', correctionDate: hojeCorrecao,
     }, avisos, avisosCriticos, 'income (Contas a Receber)');
 
     registros.forEach((rec) => {
@@ -422,11 +428,9 @@ app.get('/api/sienge/sync-contas-a-receber', async (req, res) => {
       const temRecebimento = recebimentos.length > 0;
       const temRecebimentoAceito = recebimentos.some((p) => OPERATION_TYPES_ACEITOS_RECEBIMENTO.includes(p.operationTypeId));
       if (temRecebimento && !temRecebimentoAceito) return; // só recebimento de tipo não aceito (ex: cancelamento) — descarta
-      // Saldo corrigido só é usado quando é compatível com o saldo original (entre 0,5x e 2x).
-      // Em contratos com indexador (ex.: Id 3, correção anual) a API do Sienge devolve
-      // correctedBalanceAmount ~70.000x menor que o real (caso Juliana Wegener: R$ 0,45 numa
-      // parcela de R$ 32.402,97 — conferido com o relatório do Sienge em 08/12/2026). Nesses
-      // casos, usa balanceAmount (bateu 99,7% com o Sienge).
+      // Saldo = corrigido (correctedBalanceAmount, calculado até hoje — ver correctionDate acima).
+      // Trava de segurança: se o corrigido vier absurdo (fora de 0,5x–2x do original), cai no
+      // balanceAmount em vez de zerar o recebível no BI.
       const saldoOriginal = rec.balanceAmount;
       const saldoCorrigido = rec.correctedBalanceAmount;
       let saldo;
